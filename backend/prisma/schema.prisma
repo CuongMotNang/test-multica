@@ -1,0 +1,439 @@
+// Xechung司机 — Prisma schema (foundational increment)
+// Money is stored as integer VND (Int). Timezone handled at app layer (Asia/Ho_Chi_Minh).
+// §25 "cần chốt" parameters live in PriceConfig / RoutePrice / KmRate — NOT hardcoded.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ---------- Enums ----------
+
+enum AccountType {
+  CTV // Cộng tác viên Việt Nam
+  CUSTOMER_ZH // Khách Trung Quốc
+  ADMIN // Điều phối viên
+  SUPER_ADMIN
+}
+
+enum AccountStatus {
+  ACTIVE
+  LOCKED
+}
+
+enum Lang {
+  VI
+  ZH
+}
+
+enum ServiceType {
+  DAT_XE // đặt xe
+  BAO_XE // bao xe
+  XE_GHEP // xe ghép
+  GUI_HANG // gửi hàng
+}
+
+enum TripType {
+  ONE_WAY
+  ROUND_TRIP
+}
+
+enum VehicleType {
+  CHO5
+  CHO7
+  CARNIVAL
+  CHO16
+  CHO29
+  CHO45
+  BAN_TAI
+}
+
+enum CustomerType {
+  NORMAL // khách thường
+  INVOICE // khách hóa đơn
+}
+
+enum OrderStatus {
+  PENDING // Đơn mới
+  ACCEPTED // Admin đã nhận
+  DRIVER_ASSIGNED // Đã có xe
+  DRIVER_ON_THE_WAY // Tài xế đang đến
+  DRIVER_ARRIVED // Tài xế đã tới
+  IN_PROGRESS // Đang thực hiện
+  COMPLETED // Hoàn thành
+  CANCELLED // Đã hủy
+}
+
+enum QuoteStatus {
+  AUTO_PRICED
+  WAITING_QUOTE
+  QUOTED
+  PRICE_CONFIRMED
+}
+
+enum PriceSource {
+  ROUTE // giá tuyến cố định
+  KM // giá theo khoảng km
+  MANUAL // báo giá thủ công
+}
+
+enum ThuHoStatus {
+  NOT_COLLECTED
+  DRIVER_COLLECTED
+  PARTIALLY_COLLECTED
+  PENDING_RECONCILIATION
+  PENDING_CTV_PAYMENT
+  CTV_PAID
+  CANCELLED
+}
+
+enum InvoiceStatus {
+  NOT_REQUIRED
+  REQUESTED
+  ACCOUNTING_CONTACTING
+  NEED_MORE_INFORMATION
+  INFORMATION_CONFIRMED
+  COMPLETED
+  CANCELLED
+}
+
+enum WithdrawalStatus {
+  PENDING
+  PAID
+  REJECTED
+}
+
+enum WalletDirection {
+  IN
+  OUT
+}
+
+enum DriverStatus {
+  ACTIVE
+  INACTIVE
+}
+
+// ---------- Account & Auth ----------
+
+model Account {
+  id            String        @id @default(cuid())
+  accountType   AccountType
+  username      String        @unique
+  phone         String        @unique
+  passwordHash  String
+  fullName      String?
+  preferredLang Lang          @default(VI)
+  status        AccountStatus @default(ACTIVE)
+  createdAt     DateTime      @default(now())
+  updatedAt     DateTime      @updatedAt
+
+  orders        Order[]        @relation("OrderCreatedBy")
+  walletTxs     WalletTx[]
+  commissions   Commission[]
+  withdrawals   Withdrawal[]
+  notifications Notification[]
+  auditLogs     AuditLog[]     @relation("AuditActor")
+
+  @@index([accountType])
+}
+
+// ---------- Orders ----------
+
+model Order {
+  id                 String       @id @default(cuid())
+  code               String       @unique
+  createdBy          Account      @relation("OrderCreatedBy", fields: [createdByAccountId], references: [id])
+  createdByAccountId String
+  sourceApp          AccountType // CTV or CUSTOMER_ZH
+  langOfOrder        Lang         @default(VI)
+  service            ServiceType
+  tripType           TripType     @default(ONE_WAY)
+  vehicleType        VehicleType
+  customerType       CustomerType @default(NORMAL)
+
+  // Passenger / contact (khách Việt không có tài khoản — lưu theo đơn)
+  passengerName  String?
+  passengerPhone String?
+  pickupNote     String?
+  flightCode     String?
+
+  status      OrderStatus @default(PENDING)
+  quoteStatus QuoteStatus @default(WAITING_QUOTE)
+
+  // Money (VND integer)
+  priceTransport Int @default(0)
+  waitingFee     Int @default(0)
+  extraFee       Int @default(0)
+  thuHoAmount    Int @default(0)
+  totalAmount    Int @default(0)
+
+  // Assigned driver/vehicle snapshot
+  driver   Driver? @relation(fields: [driverId], references: [id])
+  driverId String?
+
+  note      String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  destinations    Destination[]
+  route           Route?
+  pricingSnapshot PricingSnapshot?
+  thuHo           ThuHo?
+  commission      Commission?
+  invoiceRequest  InvoiceRequest?
+  callLogs        CallCustomerLog[]
+  statusHistory   OrderStatusHistory[]
+
+  @@index([status])
+  @@index([service])
+  @@index([createdByAccountId])
+}
+
+model Destination {
+  id       String  @id @default(cuid())
+  order    Order   @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  orderId  String
+  seq      Int // thứ tự điểm (0 = điểm đón)
+  address  String
+  placeId  String?
+  lat      Float?
+  lng      Float?
+  isAirport Boolean @default(false)
+
+  @@unique([orderId, seq])
+}
+
+model Route {
+  id         String  @id @default(cuid())
+  order      Order   @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  orderId    String  @unique
+  distanceKm Float
+  durationMin Int?
+  polyline   String?
+}
+
+model PricingSnapshot {
+  id        String      @id @default(cuid())
+  order     Order       @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  orderId   String      @unique
+  source    PriceSource
+  breakdown Json? // chi tiết từng thành phần giá
+  roundedTo Int         @default(10000)
+  createdAt DateTime    @default(now())
+}
+
+model OrderStatusHistory {
+  id        String      @id @default(cuid())
+  order     Order       @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  orderId   String
+  status    OrderStatus
+  note      String?
+  changedByAccountId String?
+  createdAt DateTime    @default(now())
+
+  @@index([orderId])
+}
+
+// ---------- Driver / Vehicle catalog (tài xế không đăng nhập) ----------
+
+model Driver {
+  id          String       @id @default(cuid())
+  name        String
+  phone       String
+  city        String?
+  status      DriverStatus @default(ACTIVE)
+  rating      Float        @default(5)
+  trips       Int          @default(0)
+  createdAt   DateTime     @default(now())
+  updatedAt   DateTime     @updatedAt
+
+  vehicles Vehicle[]
+  orders   Order[]
+}
+
+model Vehicle {
+  id          String      @id @default(cuid())
+  plate       String      @unique
+  vehicleType VehicleType
+  name        String? // ví dụ Toyota Vios
+  driver      Driver?     @relation(fields: [driverId], references: [id])
+  driverId    String?
+}
+
+// ---------- Finance: Thu hộ / Commission / Wallet / Withdrawal / Invoice ----------
+
+model ThuHo {
+  id              String      @id @default(cuid())
+  order           Order       @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  orderId         String      @unique
+  amountDue       Int
+  amountCollected Int         @default(0)
+  status          ThuHoStatus @default(NOT_COLLECTED)
+  confirmedAt     DateTime?
+  reconciledById  String?
+  paidCtvAt       DateTime?
+  createdAt       DateTime    @default(now())
+  updatedAt       DateTime    @updatedAt
+}
+
+model Commission {
+  id         String   @id @default(cuid())
+  order      Order    @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  orderId    String   @unique
+  account    Account  @relation(fields: [accountId], references: [id])
+  accountId  String
+  baseAmount Int // giá chuyến đủ điều kiện
+  rateBps    Int // basis points (1000 = 10%) — cấu hình, không hardcode
+  amount     Int
+  createdAt  DateTime @default(now())
+
+  @@index([accountId])
+}
+
+model WalletTx {
+  id         String          @id @default(cuid())
+  account    Account         @relation(fields: [accountId], references: [id])
+  accountId  String
+  direction  WalletDirection
+  label      String
+  amount     Int
+  refOrderId String?
+  createdAt  DateTime        @default(now())
+
+  @@index([accountId])
+}
+
+model Withdrawal {
+  id        String           @id @default(cuid())
+  account   Account          @relation(fields: [accountId], references: [id])
+  accountId String
+  amount    Int
+  bank      String?
+  accNo     String?
+  holder    String?
+  qrUrl     String?
+  status    WithdrawalStatus @default(PENDING)
+  note      String?
+  createdAt DateTime         @default(now())
+  updatedAt DateTime         @updatedAt
+
+  @@index([accountId])
+}
+
+model InvoiceRequest {
+  id        String        @id @default(cuid())
+  order     Order         @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  orderId   String        @unique
+  taxName   String?
+  taxCode   String?
+  address   String?
+  phone     String?
+  email     String?
+  note      String?
+  status    InvoiceStatus @default(REQUESTED)
+  createdAt DateTime      @default(now())
+  updatedAt DateTime      @updatedAt
+}
+
+// ---------- Pricing configuration (§25 — configurable, not hardcoded) ----------
+
+model PriceConfig {
+  id            String   @id @default(cuid())
+  key           String   @unique // ví dụ: km_method, rounding_unit, thuho_limit_bps, commission_rate_bps, waiting_fee_1h...
+  value         Json
+  description   String?
+  effectiveFrom DateTime @default(now())
+  active        Boolean  @default(true)
+  updatedAt     DateTime @updatedAt
+}
+
+model RoutePrice {
+  id          String      @id @default(cuid())
+  fromLabel   String
+  toLabel     String
+  fromPlaceId String?
+  toPlaceId   String?
+  vehicleType VehicleType
+  service     ServiceType @default(DAT_XE)
+  tripType    TripType    @default(ONE_WAY)
+  waitHours   Int? // cho gói 2 chiều 1/2/4h
+  price       Int
+  active      Boolean     @default(true)
+  effectiveFrom DateTime  @default(now())
+
+  @@index([vehicleType, service, tripType])
+}
+
+model KmRate {
+  id          String      @id @default(cuid())
+  vehicleType VehicleType
+  fromKm      Float       @default(0)
+  toKm        Float? // null = không giới hạn
+  pricePerKm  Int
+  minPrice    Int         @default(0)
+  active      Boolean     @default(true)
+
+  @@index([vehicleType])
+}
+
+model SupportConfig {
+  id              String   @id @default(cuid())
+  hotline         String?
+  wechatId        String?
+  wechatQrUrl     String?
+  supportHours    String?
+  guideZh         String?
+  channelsEnabled Json?
+  updatedAt       DateTime @updatedAt
+}
+
+// ---------- Notifications & audit ----------
+
+model Notification {
+  id         String   @id @default(cuid())
+  account    Account  @relation(fields: [accountId], references: [id])
+  accountId  String
+  type       String
+  titleVi    String?
+  bodyVi     String?
+  titleZh    String?
+  bodyZh     String?
+  read       Boolean  @default(false)
+  refOrderId String?
+  createdAt  DateTime @default(now())
+
+  @@index([accountId])
+}
+
+model CallCustomerLog {
+  id             String   @id @default(cuid())
+  order          Order    @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  orderId        String
+  adminAccountId String?
+  phone          String?
+  lang           Lang     @default(VI)
+  pushBody       String?
+  sendStatus     String?
+  result         String?
+  createdAt      DateTime @default(now())
+
+  @@index([orderId])
+}
+
+model AuditLog {
+  id             String   @id @default(cuid())
+  actor          Account? @relation("AuditActor", fields: [actorAccountId], references: [id])
+  actorAccountId String?
+  action         String
+  entity         String?
+  entityId       String?
+  before         Json?
+  after          Json?
+  createdAt      DateTime @default(now())
+
+  @@index([entity, entityId])
+}

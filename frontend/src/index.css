@@ -1,0 +1,62 @@
+@import url("https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@500;600;700;800&family=Manrope:wght@400;500;600;700&family=Noto+Sans+SC:wght@400;500;700&family=JetBrains+Mono:wght@500&display=swap");
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* ---- Design tokens (từ mockup Open Design "Xechung") ---- */
+:root {
+  --bg: #f5f6f8;
+  --surface: #ffffff;
+  --ink: #0f1115;
+  --muted: #6b7280;
+  --line: #e6e8ec;
+  --primary: #4f46e5; /* indigo */
+  --primary-600: #4338ca;
+  --accent: #f0b429; /* gold từ landing */
+
+  /* status màu — trạng thái đơn */
+  --st-pending: #6366f1;
+  --st-accepted: #0ea5e9;
+  --st-assigned: #8b5cf6;
+  --st-onway: #f59e0b;
+  --st-arrived: #14b8a6;
+  --st-progress: #3b82f6;
+  --st-completed: #16a34a;
+  --st-cancelled: #ef4444;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--ink);
+  font-family: "Manrope", "Noto Sans SC", system-ui, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+@layer components {
+  .btn-primary {
+    @apply inline-flex items-center justify-center gap-2 rounded-pill bg-primary px-5 py-3 text-white font-semibold shadow-card transition active:scale-[0.99] disabled:opacity-40;
+    min-height: 44px;
+  }
+  .btn-ghost {
+    @apply inline-flex items-center justify-center gap-2 rounded-pill border border-line bg-surface px-5 py-3 font-semibold text-ink transition active:scale-[0.99] disabled:opacity-40;
+    min-height: 44px;
+  }
+  .field {
+    @apply w-full rounded-2xl border border-line bg-surface px-4 py-3 text-ink outline-none focus:border-primary;
+    min-height: 44px;
+  }
+  .label {
+    @apply mb-1 block text-sm font-semibold text-muted;
+  }
+  .card {
+    @apply rounded-3xl bg-surface shadow-card;
+  }
+}
