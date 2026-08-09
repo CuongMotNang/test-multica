@@ -2,6 +2,8 @@ import express from "express";
 import cors from "cors";
 import { env } from "./config/env";
 import { authRouter } from "./modules/auth/auth.routes";
+import { ordersRouter } from "./modules/orders/orders.routes";
+import { pricingRouter } from "./modules/pricing/pricing.routes";
 
 export function createApp() {
   const app = express();
@@ -11,6 +13,8 @@ export function createApp() {
   app.get("/api/health", (_req, res) => res.json({ ok: true, service: "xechung-backend", ts: new Date().toISOString() }));
 
   app.use("/api/auth", authRouter);
+  app.use("/api/orders", ordersRouter);
+  app.use("/api/pricing", pricingRouter);
 
   // 404
   app.use((_req, res) => res.status(404).json({ error: "NOT_FOUND" }));
