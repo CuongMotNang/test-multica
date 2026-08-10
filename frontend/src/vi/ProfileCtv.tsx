@@ -1,4 +1,5 @@
 import { useNavigate } from "react-router-dom";
+import { clearAuth, getAccount } from "./mockApi";
 import { vi } from "./strings";
 
 const MENU: { key: string; label: string; icon: string }[] = [
@@ -9,6 +10,14 @@ const MENU: { key: string; label: string; icon: string }[] = [
 
 export default function ProfileCtv() {
   const nav = useNavigate();
+  const account = getAccount();
+  const name = account?.fullName ?? account?.username ?? "CTV";
+  const phone = account?.phone ?? "";
+
+  const logout = () => {
+    clearAuth();
+    nav("/ctv/login", { replace: true });
+  };
 
   return (
     <div className="flex min-h-full flex-col gap-4 px-5 pb-10 pt-4">
@@ -18,11 +27,13 @@ export default function ProfileCtv() {
 
       <div className="card flex items-center gap-4 p-4">
         <div className="grid h-14 w-14 place-items-center rounded-full bg-primary font-display text-xl font-bold text-white">
-          M
+          {name.slice(0, 1).toUpperCase()}
         </div>
         <div>
-          <div className="font-display font-bold">Nguyễn Văn Minh</div>
-          <div className="text-xs text-muted">0912 345 678 · {vi.profile.role}</div>
+          <div className="font-display font-bold">{name}</div>
+          <div className="text-xs text-muted">
+            {phone || account?.username} · {vi.profile.role}
+          </div>
         </div>
       </div>
 
@@ -36,7 +47,7 @@ export default function ProfileCtv() {
         ))}
         <button
           className="flex w-full items-center gap-3 px-4 py-3.5 text-left text-sm font-semibold text-st-cancelled"
-          onClick={() => nav("/ctv/login")}
+          onClick={logout}
         >
           <span aria-hidden>🚪</span>
           {vi.profile.menu.logout}

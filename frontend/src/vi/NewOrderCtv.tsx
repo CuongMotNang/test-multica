@@ -1,6 +1,8 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { api, type CustomerType, type NewOrderInput, type ServiceId, type TimeKind, type TripType } from "./mockApi";
+import { VEHICLE_LABELS } from "../lib/api";
+import type { CreateOrderInput, QuoteView } from "../lib/types";
+import { api, errorMessage, fmtVND, type CustomerType, type ServiceId, type TimeKind, type TripType, type VehicleType } from "./mockApi";
 import { vi } from "./strings";
 
 const SERVICES: { id: ServiceId; label: string; icon: string }[] = [
@@ -10,7 +12,7 @@ const SERVICES: { id: ServiceId; label: string; icon: string }[] = [
   { id: "GUI_HANG", label: vi.service.GUI_HANG, icon: "📦" },
 ];
 
-const VEHICLES = ["5 chỗ", "7 chỗ (SUV)", "Carnival", "16 chỗ", "29 chỗ", "45 chỗ", "Bán tải"];
+const VEHICLES: VehicleType[] = ["CHO5", "CHO7", "CARNIVAL", "CHO16", "CHO29", "CHO45", "BAN_TAI"];
 
 /** Định dạng datetime-local: yyyy-MM-ddTHH:mm */
 function toLocalInput(d: Date): string {
@@ -33,22 +35,26 @@ interface InvoiceDraft {
   phone: string;
 }
 
-const initial: NewOrderInput & { thuHoText: string } = {
-  service: "DAT_XE",
-  vehicle: "5 chỗ",
+type QuoteState =
+  | { status: "idle" }
+  | { status: "loading" }
+  | { status: "done"; view: QuoteView }
+  | { status: "error"; message: string };
+
+const initial = {
+  service: "DAT_XE" as ServiceId,
+  vehicle: "CHO5" as VehicleType,
   pickup: "",
   stops: [""],
-  tripType: "ONE_WAY",
-  waitHours: 1,
-  timeKind: "NOW30",
+  tripType: "ONE_WAY" as TripType,
+  waitHours: 1 as 1 | 2 | 4,
+  timeKind: "NOW30" as TimeKind,
   scheduleAt: "",
   passengerName: "",
   passengerPhone: "",
   flight: "",
   note: "",
-  customerType: "NORMAL",
-  invoice: undefined,
-  thuHoAmount: 0,
+  customerType: "NORMAL" as CustomerType,
   thuHoText: "",
 };
 
@@ -56,6 +62,8 @@ export default function NewOrderCtv() {
   const nav = useNavigate();
   const [s, setS] = useState(initial);
   const [invoice, setInvoice] = useState<InvoiceDraft>({ taxName: "", taxCode: "", address: "", email: "", phone: "" });
+  const [quote, setQuote] = useState<QuoteState>({ status: "idle" });
+  const [submitError, setSubmitError] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const set = <K extends keyof typeof initial>(k: K, v: (typeof initial)[K]) => setS((p) => ({ ...p, [k]: v }));
 
@@ -80,6 +88,36 @@ export default function NewOrderCtv() {
     return !Number.isInteger(n) || n <= 0 ? vi.newOrder.thuHoInvalid : false;
   }, [s.thuHoText]);
 
+  const toLabel = s.stops.find((d) => d.trim().length > 0)?.trim();
+  const quoteKey = `${s.service}|${s.tripType}|${s.vehicle}|${s.waitHours}|${s.pickup.trim()}|${toLabel ?? ""}`;
+  const quoteReady = s.pickup.trim().length > 0 && !!toLabel;
+
+  // Báo giá thật (POST /api/pricing/quote) — debounce nhẹ khi form thay đổi
+  const quoteTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  useEffect(() => {
+    if (!quoteReady) {
+      setQuote({ status: "idle" });
+      return;
+    }
+    clearTimeout(quoteTimer.current);
+    quoteTimer.current = setTimeout(() => {
+      setQuote({ status: "loading" });
+      api
+        .quote({
+          service: s.service,
+          tripType: s.tripType,
+          vehicleType: s.vehicle,
+          waitHours: s.tripType === "ROUND_TRIP" ? s.waitHours : null,
+          fromLabel: s.pickup.trim(),
+          toLabel,
+        })
+        .then((view) => setQuote({ status: "done", view }))
+        .catch((e) => setQuote({ status: "error", message: errorMessage(e) }));
+    }, 500);
+    return () => clearTimeout(quoteTimer.current);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [quoteKey, quoteReady]);
+
   const canSubmit = useMemo(() => {
     const base =
       s.pickup.trim().length > 0 &&
@@ -93,12 +131,32 @@ export default function NewOrderCtv() {
   const submit = async () => {
     const thuHo = s.thuHoText.trim() === "" ? 0 : Number(s.thuHoText.replace(/[.\s]/g, ""));
     setSubmitting(true);
-    const order = await api.submitOrder({
-      ...s,
-      thuHoAmount: thuHo,
-      invoice: s.customerType === "INVOICE" ? { ...invoice } : undefined,
-    });
-    nav(`/ctv/app/orders/${order.id}`, { state: { created: true } });
+    setSubmitError("");
+    const input: CreateOrderInput = {
+      service: s.service,
+      tripType: s.tripType,
+      vehicleType: s.vehicle,
+      customerType: s.customerType,
+      scheduledAt: s.timeKind === "SCHEDULE" && s.scheduleAt ? new Date(s.scheduleAt).toISOString() : null,
+      pickupSoonMin: s.timeKind === "NOW15" ? 15 : s.timeKind === "NOW30" ? 30 : null,
+      waitHours: s.tripType === "ROUND_TRIP" ? s.waitHours : null,
+      destinations: [
+        { address: s.pickup.trim(), isAirport },
+        ...s.stops.filter((d) => d.trim().length > 0).map((d) => ({ address: d.trim() })),
+      ],
+      passengerName: s.passengerName.trim(),
+      passengerPhone: s.passengerPhone.trim(),
+      flightCode: isAirport && s.flight.trim() ? s.flight.trim() : null,
+      thuHoAmount: thuHo || null,
+      note: s.note.trim() || null,
+    };
+    try {
+      const order = await api.createOrder(input);
+      nav(`/ctv/app/orders/${order.id}`, { state: { created: true } });
+    } catch (e) {
+      setSubmitError(errorMessage(e));
+      setSubmitting(false);
+    }
   };
 
   const setStop = (i: number, v: string) => set("stops", s.stops.map((d, idx) => (idx === i ? v : d)));
@@ -144,7 +202,7 @@ export default function NewOrderCtv() {
                 s.vehicle === v ? "bg-primary text-white" : "bg-surface text-muted shadow-card"
               }`}
             >
-              {v}
+              {VEHICLE_LABELS[v]}
             </button>
           ))}
         </div>
@@ -238,6 +296,24 @@ export default function NewOrderCtv() {
         </div>
       </div>
 
+      {/* Báo giá dự kiến (thật — POST /api/pricing/quote) */}
+      {quote.status !== "idle" && (
+        <div className="card flex items-center justify-between p-4">
+          <span className="text-sm text-muted">{vi.newOrder.quotePreview}</span>
+          {quote.status === "loading" ? (
+            <span className="text-sm font-semibold text-muted">Đang tính…</span>
+          ) : quote.status === "error" ? (
+            <span className="text-xs font-semibold text-st-onway">{vi.newOrder.quoteError}</span>
+          ) : quote.view.quoteStatus === "WAITING_QUOTE" ? (
+            <span className="rounded-pill bg-st-pending/10 px-2.5 py-1 text-xs font-semibold text-st-pending">
+              {vi.newOrder.quoteWaiting}
+            </span>
+          ) : (
+            <span className="font-display text-xl font-bold">{fmtVND(quote.view.totalAmount)}</span>
+          )}
+        </div>
+      )}
+
       {/* Hành khách */}
       <div className="card flex flex-col gap-4 p-4">
         <div>
@@ -330,6 +406,8 @@ export default function NewOrderCtv() {
           <p className="mt-1 text-xs text-muted">{vi.newOrder.thuHoHint}</p>
         )}
       </div>
+
+      {submitError && <p className="rounded-2xl bg-st-cancelled/10 px-3 py-2 text-xs font-semibold text-st-cancelled">{submitError}</p>}
 
       <button className="btn-primary w-full" disabled={!canSubmit || submitting} onClick={submit}>
         {submitting ? "Đang tạo…" : vi.newOrder.submit}

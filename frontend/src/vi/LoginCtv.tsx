@@ -1,12 +1,28 @@
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
+import { api, errorMessage } from "./mockApi";
 import { vi } from "./strings";
 
 export default function LoginCtv() {
   const nav = useNavigate();
-  const [phone, setPhone] = useState("");
+  const [account, setAccount] = useState("");
   const [password, setPassword] = useState("");
-  const canSubmit = phone.trim().length > 0 && password.length > 0;
+  const [err, setErr] = useState("");
+  const [busy, setBusy] = useState(false);
+  const canSubmit = account.trim().length > 0 && password.length > 0 && !busy;
+
+  const submit = async () => {
+    setErr("");
+    setBusy(true);
+    try {
+      await api.login(account.trim(), password);
+      nav("/ctv/app", { replace: true });
+    } catch (e) {
+      setErr(errorMessage(e));
+    } finally {
+      setBusy(false);
+    }
+  };
 
   return (
     <div className="flex h-full flex-col px-6 pb-8 pt-6">
@@ -22,17 +38,18 @@ export default function LoginCtv() {
         className="mt-6 flex flex-col gap-4"
         onSubmit={(e) => {
           e.preventDefault();
-          nav("/ctv/app");
+          void submit();
         }}
       >
         <div>
           <label className="label">{vi.login.account}</label>
           <input
             className="field"
-            value={phone}
-            onChange={(e) => setPhone(e.target.value)}
+            value={account}
+            onChange={(e) => setAccount(e.target.value)}
             placeholder="0912 345 678"
             inputMode="tel"
+            autoComplete="username"
           />
         </div>
         <div>
@@ -43,11 +60,16 @@ export default function LoginCtv() {
             value={password}
             onChange={(e) => setPassword(e.target.value)}
             placeholder="••••••••"
+            autoComplete="current-password"
           />
         </div>
+        {err && <p className="rounded-2xl bg-st-cancelled/10 px-3 py-2 text-xs font-semibold text-st-cancelled">{err}</p>}
         <div className="text-right text-sm font-semibold text-primary">{vi.login.forgot}</div>
-        <button className="btn-primary w-full" disabled={!canSubmit}>
-          {vi.login.submit}
+        <button className="btn-primary w-full" disabled={!canSubmit} onClick={submit}>
+          {busy ? "Đang đăng nhập…" : vi.login.submit}
+        </button>
+        <button type="button" className="text-center text-xs font-semibold text-primary" onClick={() => nav("/ctv/register")}>
+          {vi.login.register}
         </button>
         <p className="text-center text-xs text-muted">{vi.login.hint}</p>
       </form>

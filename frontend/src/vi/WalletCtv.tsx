@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { api, fmtVND, type Wallet } from "./mockApi";
+import { getWallet, fmtVND, type Wallet } from "./mockApi";
 import { vi } from "./strings";
 
 const KIND_ICON = { COMMISSION: "🧾", TOPUP: "➕", WITHDRAW: "🏦" } as const;
@@ -8,7 +8,7 @@ export default function WalletCtv() {
   const [wallet, setWallet] = useState<Wallet | null>(null);
 
   useEffect(() => {
-    api.getWallet().then(setWallet);
+    getWallet().then(setWallet);
   }, []);
 
   if (!wallet) return <p className="px-6 py-10 text-center text-sm text-muted">Đang tải…</p>;
