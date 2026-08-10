@@ -36,6 +36,16 @@ export function requiresAmountCollected(to: ThuHoStatus): boolean {
   return to === "DRIVER_COLLECTED" || to === "PARTIALLY_COLLECTED";
 }
 
+/** Số dư khả dụng = Σ IN − Σ OUT − Σ withdrawal PENDING. Không bao giờ âm. */
+export function availableWalletBalance(totalIn: number, totalOut: number, pendingWithdrawalSum: number): number {
+  return Math.max(totalIn - totalOut - pendingWithdrawalSum, 0);
+}
+
+/** Có đủ số dư khả dụng không? PENDING đã cộng dồn nên withdrawal tiếp theo phải đứng. */
+export function canWithdraw(available: number, amount: number): boolean {
+  return amount <= available;
+}
+
 export const THUHO_STATUS_FLOW: ThuHoStatus[] = [
   "NOT_COLLECTED",
   "DRIVER_COLLECTED",

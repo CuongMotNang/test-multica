@@ -9,7 +9,7 @@ import {
 import { prisma } from "../../lib/prisma";
 import { AppError } from "../../lib/errors";
 import { loadPriceConfig } from "../pricing/pricing.service";
-import { canThuHoTransition, isThuHoTerminal } from "./finance.state";
+import { canThuHoTransition, isThuHoTerminal, availableWalletBalance, canWithdraw } from "./finance.state";
 import type { CreateWithdrawalInput, InvoiceRequestInput, ThuHoTransitionInput } from "./finance.schema";
 
 // ---------------------------------------------------------------------------
@@ -27,10 +27,13 @@ function isAdmin(a: Actor): boolean {
 }
 
 /** Đơn vị hoa hồng: basis points từ PriceConfig (§25) — không hardcode. */
-export async function commissionRateBps(): Promise<number> {
-  const raw = await loadPriceConfig();
+export function getCommissionRateBps(raw: Record<string, unknown>): number {
   const v = raw.commission_rate_bps;
   return typeof v === "number" && v >= 0 ? v : 1000; // mặc định 10%
+}
+
+export async function commissionRateBps(): Promise<number> {
+  return getCommissionRateBps(await loadPriceConfig());
 }
 
 // ---------------------------------------------------------------------------
@@ -137,7 +140,7 @@ export async function grantCommissionOnCompleted(orderId: string) {
   if (order.createdBy.accountType !== "CTV") return null; // chỉ CTV có hoa hồng
 
   const raw = await loadPriceConfig();
-  const rateBps = await commissionRateBps();
+  const rateBps = getCommissionRateBps(raw);
   const onExtra = raw.commission_on_extra_fee === true;
   const baseAmount = order.priceTransport + order.waitingFee + (onExtra ? order.extraFee : 0);
   const amount = Math.round((baseAmount * rateBps) / 10000);
@@ -169,14 +172,30 @@ export async function grantCommissionOnCompleted(orderId: string) {
 // VÍ — số dư & lịch sử
 // ---------------------------------------------------------------------------
 
-export async function getWallet(actor: Actor) {
-  const txs = await prisma.walletTx.findMany({
-    where: { accountId: actor.id },
-    orderBy: { createdAt: "desc" },
-  });
+/** Số dư khả dụng = Σ IN − Σ OUT − Σ withdrawal PENDING (đã đặt mà chưa duyệt). */
+async function sumWallet(tx: Prisma.TransactionClient, accountId: string) {
+  const [txs, pending] = await Promise.all([
+    tx.walletTx.findMany({ where: { accountId } }),
+    tx.withdrawal.aggregate({
+      where: { accountId, status: WithdrawalStatus.PENDING },
+      _sum: { amount: true },
+    }),
+  ]);
   const totalIn = txs.filter((t) => t.direction === "IN").reduce((s, t) => s + t.amount, 0);
   const totalOut = txs.filter((t) => t.direction === "OUT").reduce((s, t) => s + t.amount, 0);
-  return { accountId: actor.id, balance: totalIn - totalOut, totalIn, totalOut, count: txs.length };
+  const pendingSum = pending._sum.amount ?? 0;
+  return { totalIn, totalOut, pending: pendingSum, available: availableWalletBalance(totalIn, totalOut, pendingSum) };
+}
+
+/** Khoá dòng Account (FOR UPDATE) — nối tiếp mọi giao dịch ví của 1 tài khoản. */
+async function lockAccountRow(tx: Prisma.TransactionClient, accountId: string) {
+  const rows = await tx.$queryRaw<{ id: string }[]>`SELECT id FROM "Account" WHERE id = ${accountId} FOR UPDATE`;
+  if (rows.length === 0) throw new AppError(404, "NOT_FOUND", "Không tìm thấy tài khoản");
+}
+
+export async function getWallet(actor: Actor) {
+  const s = await sumWallet(prisma, actor.id);
+  return { accountId: actor.id, balance: s.available, totalIn: s.totalIn, totalOut: s.totalOut, pending: s.pending };
 }
 
 export async function listWalletTxs(actor: Actor, q: { limit?: number }) {
@@ -196,21 +215,24 @@ export async function createWithdrawal(actor: Actor, input: CreateWithdrawalInpu
   if (actor.accountType !== "CTV") {
     throw new AppError(403, "FORBIDDEN", "Chỉ CTV mới rút tiền từ ví");
   }
-  const wallet = await getWallet(actor);
-  if (input.amount > wallet.balance) {
-    throw new AppError(400, "INSUFFICIENT_BALANCE", `Số dư khả dụng ${wallet.balance}, không đủ ${input.amount}`);
-  }
-  return prisma.withdrawal.create({
-    data: {
-      accountId: actor.id,
-      amount: input.amount,
-      bank: input.bank ?? null,
-      accNo: input.accNo ?? null,
-      holder: input.holder ?? null,
-      qrUrl: input.qrUrl ?? null,
-      note: input.note ?? null,
-      status: WithdrawalStatus.PENDING,
-    },
+  return prisma.$transaction(async (tx) => {
+    await lockAccountRow(tx, actor.id);
+    const s = await sumWallet(tx, actor.id);
+    if (!canWithdraw(s.available, input.amount)) {
+      throw new AppError(400, "INSUFFICIENT_BALANCE", `Số dư khả dụng ${s.available}, không đủ ${input.amount}`);
+    }
+    return tx.withdrawal.create({
+      data: {
+        accountId: actor.id,
+        amount: input.amount,
+        bank: input.bank ?? null,
+        accNo: input.accNo ?? null,
+        holder: input.holder ?? null,
+        qrUrl: input.qrUrl ?? null,
+        note: input.note ?? null,
+        status: WithdrawalStatus.PENDING,
+      },
+    });
   });
 }
 
@@ -231,18 +253,25 @@ export async function listWithdrawals(actor: Actor, q: { status?: string; limit?
 export async function resolveWithdrawal(actor: Actor, withdrawalId: string, toStatus: "PAID" | "REJECTED", note?: string | null) {
   if (!isAdmin(actor)) throw new AppError(403, "FORBIDDEN", "Chỉ Admin mới duyệt rút tiền");
 
-  const w = await prisma.withdrawal.findUnique({ where: { id: withdrawalId } });
-  if (!w) throw new AppError(404, "NOT_FOUND", "Không tìm thấy yêu cầu rút tiền");
-  if (w.status !== "PENDING") {
-    throw new AppError(409, "NOT_PENDING", `Yêu cầu đang ở ${w.status}, không thể duyệt`);
-  }
-
   return prisma.$transaction(async (tx) => {
+    const w = await tx.withdrawal.findUnique({ where: { id: withdrawalId } });
+    if (!w) throw new AppError(404, "NOT_FOUND", "Không tìm thấy yêu cầu rút tiền");
+    if (w.status !== WithdrawalStatus.PENDING) {
+      throw new AppError(409, "NOT_PENDING", `Yêu cầu đang ở ${w.status}, không thể duyệt`);
+    }
+    // Khoá tài khoản trước khi duyệt — chống đua: 2 PAID đồng thời không thể vượt số dư.
+    await lockAccountRow(tx, w.accountId);
+
     const updated = await tx.withdrawal.update({
       where: { id: withdrawalId },
       data: { status: toStatus, note: note ?? w.note },
     });
     if (toStatus === "PAID") {
+      // Kiểm lại số dư trong cùng transaction trước khi ghi WalletTx OUT — ví không âm.
+      const s = await sumWallet(tx, w.accountId);
+      if (!canWithdraw(s.available, w.amount)) {
+        throw new AppError(409, "INSUFFICIENT_BALANCE", `Số dư khả dụng ${s.available}, không đủ ${w.amount} — từ chối rút`);
+      }
       await tx.walletTx.create({
         data: {
           accountId: w.accountId,

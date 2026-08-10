@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { canThuHoTransition, isThuHoTerminal, requiresAmountCollected, THUHO_STATUS_FLOW } from "./finance.state";
+import { canThuHoTransition, isThuHoTerminal, requiresAmountCollected, THUHO_STATUS_FLOW, availableWalletBalance, canWithdraw } from "./finance.state";
 
 test("chuỗi thu hộ chính đi hết 7 trạng thái", () => {
   const flow = [...THUHO_STATUS_FLOW, "CANCELLED"];
@@ -50,4 +50,27 @@ test("hoa hồng: 10% rateBps mặc định tính đúng", () => {
 test("hoa hồng: rateBps khác (15%)", () => {
   const amount = Math.round((1000000 * 1500) / 10000);
   assert.equal(amount, 150000);
+});
+
+test("ví 1.000.000: withdrawal thứ 2 phải bị chặn vì PENDING chiếm chỗ", () => {
+  const in1 = 1000000, out1 = 0;
+  assert.equal(availableWalletBalance(in1, out1, 0), 1000000);
+  assert.equal(canWithdraw(1000000, 1000000), true);
+  const avail2 = availableWalletBalance(in1, out1, 1000000);
+  assert.equal(avail2, 0);
+  assert.equal(canWithdraw(avail2, 1000000), false);
+});
+
+test("2 withdrawal PENDING cùng lúc không được PAID hết — ví không âm", () => {
+  const in1 = 1000000, out1 = 0;
+  // Đua / dữ liệu cũ: 2 yêu cầu tồn tại song song, PAID cái đầu ghi OUT 1.000.000, cái kia vẫn PENDING.
+  const afterPaid1 = availableWalletBalance(in1, 1000000, 1000000);
+  assert.equal(afterPaid1, 0);
+  assert.equal(canWithdraw(afterPaid1, 1000000), false);
+});
+
+test("số dư khả dụng không bao giờ âm", () => {
+  assert.equal(availableWalletBalance(0, 0, 500000), 0);
+  assert.equal(availableWalletBalance(1000000, 2000000, 100000), 0);
+  assert.equal(availableWalletBalance(1000000, 0, 2000000), 0);
 });
