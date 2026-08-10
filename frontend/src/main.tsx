@@ -6,6 +6,13 @@ import PhoneShell from "./components/PhoneShell";
 import LoginZh from "./zh/LoginZh";
 import HomeZh from "./zh/HomeZh";
 import BookingFlow from "./zh/BookingFlow";
+import LoginCtv from "./vi/LoginCtv";
+import CtvLayout from "./vi/CtvLayout";
+import HomeCtv from "./vi/HomeCtv";
+import OrderDetailCtv from "./vi/OrderDetailCtv";
+import WalletCtv from "./vi/WalletCtv";
+import NewOrderCtv from "./vi/NewOrderCtv";
+import ProfileCtv from "./vi/ProfileCtv";
 
 const router = createBrowserRouter([
   { path: "/", element: <Navigate to="/zh" replace /> },
@@ -16,6 +23,26 @@ const router = createBrowserRouter([
       { index: true, element: <HomeZh /> },
       { path: "login", element: <LoginZh /> },
       { path: "booking", element: <BookingFlow /> },
+    ],
+  },
+  {
+    path: "/ctv",
+    element: <PhoneShell badge="CTV · Tiếng Việt" fontClass="font-sans" />,
+    children: [
+      { index: true, element: <Navigate to="login" replace /> },
+      { path: "login", element: <LoginCtv /> },
+      {
+        path: "app",
+        element: <CtvLayout />,
+        children: [
+          { index: true, element: <Navigate to="orders" replace /> },
+          { path: "orders", element: <HomeCtv /> },
+          { path: "orders/:id", element: <OrderDetailCtv /> },
+          { path: "new", element: <NewOrderCtv /> },
+          { path: "wallet", element: <WalletCtv /> },
+          { path: "profile", element: <ProfileCtv /> },
+        ],
+      },
     ],
   },
 ]);
