@@ -137,7 +137,7 @@ export async function grantCommissionOnCompleted(orderId: string) {
   if (order.createdBy.accountType !== "CTV") return null; // chỉ CTV có hoa hồng
 
   const raw = await loadPriceConfig();
-  const rateBps = commissionRateBps();
+  const rateBps = await commissionRateBps();
   const onExtra = raw.commission_on_extra_fee === true;
   const baseAmount = order.priceTransport + order.waitingFee + (onExtra ? order.extraFee : 0);
   const amount = Math.round((baseAmount * rateBps) / 10000);
