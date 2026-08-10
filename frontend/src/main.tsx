@@ -10,7 +10,6 @@ import LoginCtv from "./vi/LoginCtv";
 import CtvLayout from "./vi/CtvLayout";
 import HomeCtv from "./vi/HomeCtv";
 import OrderDetailCtv from "./vi/OrderDetailCtv";
-import ThuHoCtv from "./vi/ThuHoCtv";
 import WalletCtv from "./vi/WalletCtv";
 import NewOrderCtv from "./vi/NewOrderCtv";
 import ProfileCtv from "./vi/ProfileCtv";
@@ -39,7 +38,6 @@ const router = createBrowserRouter([
           { index: true, element: <Navigate to="orders" replace /> },
           { path: "orders", element: <HomeCtv /> },
           { path: "orders/:id", element: <OrderDetailCtv /> },
-          { path: "orders/:id/thuho", element: <ThuHoCtv /> },
           { path: "new", element: <NewOrderCtv /> },
           { path: "wallet", element: <WalletCtv /> },
           { path: "profile", element: <ProfileCtv /> },

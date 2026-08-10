@@ -77,6 +77,9 @@ export default function WalletCtv() {
           ))
         )}
       </div>
+      <p className="px-1 text-center text-xs text-muted">
+        {vi.wallet.demoNote}
+      </p>
     </div>
   );
 }

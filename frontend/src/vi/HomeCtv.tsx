@@ -4,7 +4,8 @@ import { api, fmtVND, serviceLabel, statusPill, type Order, type OrderStatus } f
 import { vi } from "./strings";
 
 type Filter = "ALL" | "PENDING" | "ACTIVE" | "COMPLETED" | "CANCELLED";
-const ACTIVE_STATES: OrderStatus[] = ["ACCEPTED", "ASSIGNED", "ON_WAY", "ARRIVED", "PROGRESS"];
+// Đồng bộ backend: OrderStatus enum.
+const ACTIVE_STATES: OrderStatus[] = ["ACCEPTED", "DRIVER_ASSIGNED", "DRIVER_ON_THE_WAY", "DRIVER_ARRIVED", "IN_PROGRESS"];
 
 const FILTERS: { id: Filter; label: string }[] = [
   { id: "ALL", label: vi.home.filters.ALL },
@@ -140,10 +141,14 @@ function OrderCard({ order }: { order: Order }) {
           )}
           <span
             className={`rounded-pill px-2 py-0.5 font-semibold ${
-              order.collected ? "bg-st-completed/10 text-st-completed" : "bg-st-onway/10 text-st-onway"
+              order.thuHoAmount === 0
+                ? "bg-line/70 text-muted"
+                : order.thuHoStatus === "CTV_PAID"
+                  ? "bg-st-completed/10 text-st-completed"
+                  : "bg-st-onway/10 text-st-onway"
             }`}
           >
-            {order.collected ? vi.order.collected : vi.order.notCollected}
+            {order.thuHoAmount === 0 ? vi.order.noCollect : vi.thuhoStatus[order.thuHoStatus]}
           </span>
         </div>
       </div>

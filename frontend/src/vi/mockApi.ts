@@ -1,21 +1,41 @@
 // ---- App CTV (tiếng Việt): kiểu dữ liệu + service layer (mock tạm) ----
-// Khi backend sẵn sàng: thay phần thân các hàm bằng fetch("/api/...")
-// (proxy Vite đã cấu hình /api → localhost:4000).
+// Enum/trường khớp backend (prisma schema PR #2): OrderStatus, CustomerType,
+// ThuHoStatus, InvoiceRequest. Khi backend sẵn sàng: thay thân hàm bằng
+// fetch("/api/...") (proxy Vite đã cấu hình /api → localhost:4000).
 
 import { vi } from "./strings";
 
 export type ServiceId = "DAT_XE" | "BAO_XE" | "XE_GHEP" | "GUI_HANG";
+// Đồng bộ với backend: OrderStatus enum (prisma).
 export type OrderStatus =
   | "PENDING"
   | "ACCEPTED"
-  | "ASSIGNED"
-  | "ON_WAY"
-  | "ARRIVED"
-  | "PROGRESS"
+  | "DRIVER_ASSIGNED"
+  | "DRIVER_ON_THE_WAY"
+  | "DRIVER_ARRIVED"
+  | "IN_PROGRESS"
   | "COMPLETED"
   | "CANCELLED";
 export type TripType = "ONE_WAY" | "ROUND_TRIP";
 export type TimeKind = "NOW15" | "NOW30" | "SCHEDULE";
+export type CustomerType = "NORMAL" | "INVOICE";
+// Đồng bộ backend: ThuHoStatus enum — tài xế thu, admin đối soát, CTV chuyển tiền.
+export type ThuHoStatus =
+  | "NOT_COLLECTED"
+  | "DRIVER_COLLECTED"
+  | "PARTIALLY_COLLECTED"
+  | "PENDING_RECONCILIATION"
+  | "PENDING_CTV_PAYMENT"
+  | "CTV_PAID"
+  | "CANCELLED";
+
+export interface InvoiceInfo {
+  taxName: string;
+  taxCode: string;
+  address: string;
+  email: string;
+  phone: string;
+}
 
 export interface OrderPoint {
   place: string;
@@ -42,8 +62,11 @@ export interface Order {
   scheduleAt?: string;
   vehicle: string;
   passenger: { name: string; phone: string; flight?: string };
+  customerType: CustomerType;
+  invoice?: InvoiceInfo; // bắt buộc khi customerType = INVOICE
   price: number | null; // null = chờ điều phối báo giá
-  collected: boolean;
+  thuHoAmount: number; // CTV khai báo lúc tạo đơn (0 = không thu hộ)
+  thuHoStatus: ThuHoStatus; // backend quản lý chuỗi thu hộ
   note?: string;
   createdAt: string;
   driver?: Driver;
@@ -81,6 +104,9 @@ export interface NewOrderInput {
   passengerPhone: string;
   flight: string;
   note: string;
+  customerType: CustomerType;
+  invoice?: InvoiceInfo;
+  thuHoAmount: number; // 0 = không thu hộ
 }
 
 // ---------- helpers hiển thị ----------
@@ -93,10 +119,10 @@ export function fmtVND(n: number | null): string {
 const STATUS_COLOR: Record<OrderStatus, string> = {
   PENDING: "bg-st-pending/10 text-st-pending",
   ACCEPTED: "bg-st-accepted/10 text-st-accepted",
-  ASSIGNED: "bg-st-assigned/10 text-st-assigned",
-  ON_WAY: "bg-st-onway/10 text-st-onway",
-  ARRIVED: "bg-st-arrived/10 text-st-arrived",
-  PROGRESS: "bg-st-progress/10 text-st-progress",
+  DRIVER_ASSIGNED: "bg-st-assigned/10 text-st-assigned",
+  DRIVER_ON_THE_WAY: "bg-st-onway/10 text-st-onway",
+  DRIVER_ARRIVED: "bg-st-arrived/10 text-st-arrived",
+  IN_PROGRESS: "bg-st-progress/10 text-st-progress",
   COMPLETED: "bg-st-completed/10 text-st-completed",
   CANCELLED: "bg-st-cancelled/10 text-st-cancelled",
 };
@@ -123,7 +149,7 @@ let ORDERS: Order[] = [
     id: "o1",
     code: "XE-240807-001",
     service: "BAO_XE",
-    status: "PROGRESS",
+    status: "IN_PROGRESS",
     pickup: { place: "Sân bay Nội Bài (HAN)", at: "08:30" },
     stops: [{ place: "Hà Nội — Phố cổ (khách sạn)" }],
     tripType: "ROUND_TRIP",
@@ -132,8 +158,10 @@ let ORDERS: Order[] = [
     scheduleAt: day(0, "08:30"),
     vehicle: "7 chỗ (SUV)",
     passenger: { name: "张伟", phone: "+86 138 0000 0000" },
+    customerType: "NORMAL",
     price: 1250000,
-    collected: false,
+    thuHoAmount: 1500000,
+    thuHoStatus: "DRIVER_COLLECTED",
     note: "Đón tại cửa quốc tế, bảng tên khách.",
     createdAt: day(0, "07:50"),
     driver: { name: "Nguyễn Văn Hùng", phone: "0912345678", plate: "30A-123.45", vehicle: "Toyota Fortuner" },
@@ -150,8 +178,17 @@ let ORDERS: Order[] = [
     scheduleAt: day(0, "10:00"),
     vehicle: "5 chỗ",
     passenger: { name: "王芳", phone: "+86 139 1111 2222" },
+    customerType: "INVOICE",
+    invoice: {
+      taxName: "Công ty TNHH Du lịch Hà Nội",
+      taxCode: "0101234567",
+      address: "Số 12 Lý Thường Kiệt, Hoàn Kiếm, Hà Nội",
+      email: "ketoan@hanoitravel.vn",
+      phone: "0243 900 0000",
+    },
     price: 420000,
-    collected: false,
+    thuHoAmount: 0,
+    thuHoStatus: "NOT_COLLECTED",
     createdAt: day(0, "09:12"),
   },
   {
@@ -166,8 +203,10 @@ let ORDERS: Order[] = [
     scheduleAt: day(-1, "07:00"),
     vehicle: "5 chỗ (ghép)",
     passenger: { name: "李娜", phone: "+86 137 3333 4444" },
+    customerType: "NORMAL",
     price: 350000,
-    collected: true,
+    thuHoAmount: 350000,
+    thuHoStatus: "CTV_PAID",
     createdAt: day(-1, "20:15"),
     driver: { name: "Trần Văn Nam", phone: "0977888999", plate: "30E-987.65", vehicle: "Kia K3" },
   },
@@ -183,8 +222,10 @@ let ORDERS: Order[] = [
     scheduleAt: day(0, "14:00"),
     vehicle: "5 chỗ (hàng)",
     passenger: { name: "Đơn gửi hàng", phone: "0911222333" },
+    customerType: "NORMAL",
     price: null,
-    collected: false,
+    thuHoAmount: 0,
+    thuHoStatus: "NOT_COLLECTED",
     note: "2 kiện ~12kg, hàng thật.",
     createdAt: day(0, "09:40"),
   },
@@ -199,12 +240,15 @@ let ORDERS: Order[] = [
     timeKind: "NOW30",
     vehicle: "5 chỗ",
     passenger: { name: "陈杰", phone: "+86 136 5555 6666" },
+    customerType: "NORMAL",
     price: 400000,
-    collected: false,
+    thuHoAmount: 0,
+    thuHoStatus: "CANCELLED",
     createdAt: day(0, "08:05"),
   },
 ];
 
+// Ví demo — hoa hồng do backend ghi nhận (khi admin đối soát hoàn thành), FE không tự tính.
 let WALLET: Wallet = {
   balance: 1840000,
   pendingCommission: 320000,
@@ -239,8 +283,12 @@ export const api = {
       scheduleAt: input.timeKind === "SCHEDULE" ? input.scheduleAt : undefined,
       vehicle: input.vehicle,
       passenger: { name: input.passengerName, phone: input.passengerPhone, flight: input.flight || undefined },
+      customerType: input.customerType,
+      invoice: input.invoice,
       price: null,
-      collected: false,
+      thuHoAmount: input.thuHoAmount,
+      // CTV chỉ khai báo tiền thu hộ lúc tạo đơn; chuỗi thu hộ do tài xế/admin điều khiển.
+      thuHoStatus: "NOT_COLLECTED",
       note: input.note || undefined,
       createdAt: new Date().toISOString().slice(0, 16),
     };
@@ -248,36 +296,26 @@ export const api = {
     return delay(order, 400);
   },
 
-  collectPayment(orderId: string, method: string, amount: number): Promise<Order> {
-    ORDERS = ORDERS.map((o) => (o.id === orderId ? { ...o, collected: true, status: "COMPLETED" as OrderStatus } : o));
-    WALLET = {
-      ...WALLET,
-      pendingCommission: WALLET.pendingCommission + Math.round(amount * 0.1),
-      txns: [
-        {
-          id: "t" + Date.now(),
-          kind: "COMMISSION",
-          title: `Hoa hồng đơn ${ORDERS.find((o) => o.id === orderId)?.code ?? orderId} — thu ${method}`,
-          amount: Math.round(amount * 0.1),
-          status: "PENDING",
-          at: new Date().toISOString().slice(0, 16).replace("T", " "),
-        },
-        ...WALLET.txns,
-      ],
-    };
-    return delay(ORDERS.find((o) => o.id === orderId)!);
-  },
-
   getWallet: (): Promise<Wallet> => delay(WALLET),
 };
 
-/** Mốc trạng thái để vẽ timeline chi tiết chuyến. */
+/** Mốc trạng thái để vẽ timeline chi tiết chuyến (đồng bộ backend). */
 export const TIMELINE: { status: OrderStatus; label: string }[] = [
   { status: "PENDING", label: vi.status.PENDING },
   { status: "ACCEPTED", label: vi.status.ACCEPTED },
-  { status: "ASSIGNED", label: vi.status.ASSIGNED },
-  { status: "ON_WAY", label: vi.status.ON_WAY },
-  { status: "ARRIVED", label: vi.status.ARRIVED },
-  { status: "PROGRESS", label: vi.status.PROGRESS },
+  { status: "DRIVER_ASSIGNED", label: vi.status.DRIVER_ASSIGNED },
+  { status: "DRIVER_ON_THE_WAY", label: vi.status.DRIVER_ON_THE_WAY },
+  { status: "DRIVER_ARRIVED", label: vi.status.DRIVER_ARRIVED },
+  { status: "IN_PROGRESS", label: vi.status.IN_PROGRESS },
   { status: "COMPLETED", label: vi.status.COMPLETED },
+];
+
+/** Trạng thái thu hộ (chuỗi backend: tài xế thu → admin đối soát → CTV chuyển tiền). */
+export const THUHO_TIMELINE: { status: ThuHoStatus; label: string }[] = [
+  { status: "NOT_COLLECTED", label: vi.thuhoStatus.NOT_COLLECTED },
+  { status: "DRIVER_COLLECTED", label: vi.thuhoStatus.DRIVER_COLLECTED },
+  { status: "PARTIALLY_COLLECTED", label: vi.thuhoStatus.PARTIALLY_COLLECTED },
+  { status: "PENDING_RECONCILIATION", label: vi.thuhoStatus.PENDING_RECONCILIATION },
+  { status: "PENDING_CTV_PAYMENT", label: vi.thuhoStatus.PENDING_CTV_PAYMENT },
+  { status: "CTV_PAID", label: vi.thuhoStatus.CTV_PAID },
 ];

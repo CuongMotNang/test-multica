@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { api, type NewOrderInput, type ServiceId, type TimeKind, type TripType } from "./mockApi";
+import { api, type CustomerType, type NewOrderInput, type ServiceId, type TimeKind, type TripType } from "./mockApi";
 import { vi } from "./strings";
 
 const SERVICES: { id: ServiceId; label: string; icon: string }[] = [
@@ -12,7 +12,28 @@ const SERVICES: { id: ServiceId; label: string; icon: string }[] = [
 
 const VEHICLES = ["5 chỗ", "7 chỗ (SUV)", "Carnival", "16 chỗ", "29 chỗ", "45 chỗ", "Bán tải"];
 
-const initial: NewOrderInput = {
+/** Định dạng datetime-local: yyyy-MM-ddTHH:mm */
+function toLocalInput(d: Date): string {
+  const p = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`;
+}
+
+/** §23: chỉ đặt từ hiện tại → tối đa 7 ngày. */
+function scheduleBounds(): { min: string; max: string } {
+  const now = new Date();
+  const max = new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000);
+  return { min: toLocalInput(now), max: toLocalInput(max) };
+}
+
+interface InvoiceDraft {
+  taxName: string;
+  taxCode: string;
+  address: string;
+  email: string;
+  phone: string;
+}
+
+const initial: NewOrderInput & { thuHoText: string } = {
   service: "DAT_XE",
   vehicle: "5 chỗ",
   pickup: "",
@@ -25,28 +46,58 @@ const initial: NewOrderInput = {
   passengerPhone: "",
   flight: "",
   note: "",
+  customerType: "NORMAL",
+  invoice: undefined,
+  thuHoAmount: 0,
+  thuHoText: "",
 };
 
 export default function NewOrderCtv() {
   const nav = useNavigate();
-  const [s, setS] = useState<NewOrderInput>(initial);
+  const [s, setS] = useState(initial);
+  const [invoice, setInvoice] = useState<InvoiceDraft>({ taxName: "", taxCode: "", address: "", email: "", phone: "" });
   const [submitting, setSubmitting] = useState(false);
-  const set = <K extends keyof NewOrderInput>(k: K, v: NewOrderInput[K]) => setS((p) => ({ ...p, [k]: v }));
+  const set = <K extends keyof typeof initial>(k: K, v: (typeof initial)[K]) => setS((p) => ({ ...p, [k]: v }));
 
   const isAirport = /sân bay|noi bai|nội bài|airport|han/i.test(s.pickup + s.stops.join(" "));
 
-  const canSubmit = useMemo(
-    () =>
+  // §23 — chặn quá khứ / quá 7 ngày
+  const bounds = useMemo(scheduleBounds, []);
+  const scheduleInvalid = useMemo(() => {
+    if (s.timeKind !== "SCHEDULE" || !s.scheduleAt) return false;
+    const t = new Date(s.scheduleAt).getTime();
+    if (Number.isNaN(t)) return false;
+    if (t < new Date(bounds.min).getTime()) return vi.newOrder.schedulePast;
+    if (t > new Date(bounds.max).getTime()) return vi.newOrder.scheduleTooFar;
+    return false;
+  }, [s.timeKind, s.scheduleAt, bounds]);
+
+  // §5.3 — tiền thu hộ: để trống = không thu hộ
+  const thuHoInvalid = useMemo(() => {
+    const t = s.thuHoText.trim();
+    if (t === "") return false;
+    const n = Number(t.replace(/[.\s]/g, ""));
+    return !Number.isInteger(n) || n <= 0 ? vi.newOrder.thuHoInvalid : false;
+  }, [s.thuHoText]);
+
+  const canSubmit = useMemo(() => {
+    const base =
       s.pickup.trim().length > 0 &&
       s.stops.some((d) => d.trim().length > 0) &&
       s.passengerName.trim().length > 0 &&
-      s.passengerPhone.trim().length >= 8,
-    [s]
-  );
+      s.passengerPhone.trim().length >= 8;
+    const invoiceOk = s.customerType !== "INVOICE" || (invoice.taxName.trim().length > 0 && invoice.taxCode.trim().length > 0);
+    return base && invoiceOk && !thuHoInvalid && !scheduleInvalid;
+  }, [s, invoice, thuHoInvalid, scheduleInvalid]);
 
   const submit = async () => {
+    const thuHo = s.thuHoText.trim() === "" ? 0 : Number(s.thuHoText.replace(/[.\s]/g, ""));
     setSubmitting(true);
-    const order = await api.submitOrder(s);
+    const order = await api.submitOrder({
+      ...s,
+      thuHoAmount: thuHo,
+      invoice: s.customerType === "INVOICE" ? { ...invoice } : undefined,
+    });
     nav(`/ctv/app/orders/${order.id}`, { state: { created: true } });
   };
 
@@ -118,7 +169,7 @@ export default function NewOrderCtv() {
         </button>
       )}
 
-      {/* Loại chuyến + chờ */}
+      {/* Loại chuyến + chờ + thời gian */}
       <div className="card p-4">
         <div className="label">{vi.newOrder.tripType}</div>
         <div className="flex gap-2">
@@ -166,12 +217,23 @@ export default function NewOrderCtv() {
             </button>
           ))}
           {s.timeKind === "SCHEDULE" && (
-            <input
-              className="field"
-              type="datetime-local"
-              value={s.scheduleAt}
-              onChange={(e) => set("scheduleAt", e.target.value)}
-            />
+            <>
+              <input
+                className="field"
+                type="datetime-local"
+                value={s.scheduleAt}
+                min={bounds.min}
+                max={bounds.max}
+                onChange={(e) => set("scheduleAt", e.target.value)}
+              />
+              {scheduleInvalid ? (
+                <p className="text-xs font-semibold text-st-cancelled">{scheduleInvalid}</p>
+              ) : (
+                <p className="text-xs text-muted">
+                  {vi.newOrder.schedule} · {bounds.min.slice(0, 10)} → {bounds.max.slice(0, 10)}
+                </p>
+              )}
+            </>
           )}
         </div>
       </div>
@@ -201,6 +263,72 @@ export default function NewOrderCtv() {
           <div className="label">{vi.newOrder.note}</div>
           <textarea className="field" rows={3} value={s.note} onChange={(e) => set("note", e.target.value)} />
         </div>
+      </div>
+
+      {/* §5.3 / §11 — Loại khách + hóa đơn */}
+      <div className="card p-4">
+        <div className="label">{vi.newOrder.customerType}</div>
+        <div className="flex gap-2">
+          {(
+            [
+              { id: "NORMAL", label: vi.newOrder.customerNormal },
+              { id: "INVOICE", label: vi.newOrder.customerInvoice },
+            ] as { id: CustomerType; label: string }[]
+          ).map((t) => (
+            <button
+              key={t.id}
+              onClick={() => set("customerType", t.id)}
+              className={`btn-ghost flex-1 py-2 text-sm ${s.customerType === t.id ? "ring-2 ring-primary" : ""}`}
+            >
+              {t.label}
+            </button>
+          ))}
+        </div>
+
+        {s.customerType === "INVOICE" && (
+          <div className="mt-4 flex flex-col gap-3">
+            <p className="rounded-2xl bg-bg px-3 py-2 text-xs text-muted">{vi.newOrder.invoiceHint}</p>
+            <div>
+              <label className="label">{vi.newOrder.taxName} *</label>
+              <input className="field" value={invoice.taxName} onChange={(e) => setInvoice({ ...invoice, taxName: e.target.value })} placeholder="Công ty TNHH ABC" />
+            </div>
+            <div>
+              <label className="label">{vi.newOrder.taxCode} *</label>
+              <input className="field" value={invoice.taxCode} onChange={(e) => setInvoice({ ...invoice, taxCode: e.target.value })} placeholder="0101234567" />
+            </div>
+            <div>
+              <label className="label">{vi.newOrder.taxAddress}</label>
+              <input className="field" value={invoice.address} onChange={(e) => setInvoice({ ...invoice, address: e.target.value })} />
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="label">{vi.newOrder.taxEmail}</label>
+                <input className="field" type="email" value={invoice.email} onChange={(e) => setInvoice({ ...invoice, email: e.target.value })} />
+              </div>
+              <div>
+                <label className="label">{vi.newOrder.taxPhone}</label>
+                <input className="field" value={invoice.phone} onChange={(e) => setInvoice({ ...invoice, phone: e.target.value })} />
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* §5.3 — Tiền thu hộ CTV khai báo lúc tạo đơn */}
+      <div className="card p-4">
+        <div className="label">{vi.newOrder.thuHo}</div>
+        <input
+          className="field"
+          inputMode="numeric"
+          value={s.thuHoText}
+          onChange={(e) => set("thuHoText", e.target.value)}
+          placeholder={vi.newOrder.thuHoPlaceholder}
+        />
+        {thuHoInvalid ? (
+          <p className="mt-1 text-xs font-semibold text-st-cancelled">{thuHoInvalid}</p>
+        ) : (
+          <p className="mt-1 text-xs text-muted">{vi.newOrder.thuHoHint}</p>
+        )}
       </div>
 
       <button className="btn-primary w-full" disabled={!canSubmit || submitting} onClick={submit}>
