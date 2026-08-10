@@ -12,6 +12,7 @@ import { AppError } from "../../lib/errors";
 import { canAdminTransition, canCreatorTransition, isTerminal } from "./orders.state";
 import type { CreateOrderInput, ManualPriceInput, TransitionInput } from "./orders.schema";
 import { quoteFromDb, parseConfig, loadPriceConfig } from "../pricing/pricing.service";
+import { createThuHoIfNeeded, grantCommissionOnCompleted } from "../finance/finance.service";
 
 // ---------------------------------------------------------------------------
 // Booking & Trip service.
@@ -143,6 +144,9 @@ export async function createOrder(accountId: string, input: CreateOrderInput) {
     include: detailInclude,
   });
 
+  // Thu hộ CTV (§10): tạo khoản thu hộ khi đơn có thuHoAmount > 0.
+  await createThuHoIfNeeded(order);
+
   return order;
 }
 
@@ -238,6 +242,11 @@ export async function transitionOrder(
       where: { orderId, status: { not: "CANCELLED" } },
       data: { status: "CANCELLED" },
     });
+  }
+
+  // Hoàn thành đơn → ghi hoa hồng CTV + cộng ví (§14) — idempotent.
+  if (input.toStatus === "COMPLETED") {
+    await grantCommissionOnCompleted(orderId);
   }
 
   return updated;
