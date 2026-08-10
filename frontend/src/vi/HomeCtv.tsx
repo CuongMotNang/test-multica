@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useState } from "react";
-import { Link } from "react-router-dom";
-import { api, fmtVND, serviceLabel, statusPill, type Order, type OrderStatus } from "./mockApi";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { Link, useNavigate } from "react-router-dom";
+import { api, errorMessage, fmtVND, getAccount, isAuthed, serviceLabel, statusPill, type Order, type OrderStatus } from "./mockApi";
 import { vi } from "./strings";
 
 type Filter = "ALL" | "PENDING" | "ACTIVE" | "COMPLETED" | "CANCELLED";
@@ -15,17 +15,35 @@ const FILTERS: { id: Filter; label: string }[] = [
   { id: "CANCELLED", label: vi.home.filters.CANCELLED },
 ];
 
+/** Ngày hiện tại theo giờ địa phương (yyyy-mm-dd) — đếm đơn hôm nay. */
+function todayStr(): string {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
 export default function HomeCtv() {
+  const nav = useNavigate();
   const [orders, setOrders] = useState<Order[]>([]);
   const [filter, setFilter] = useState<Filter>("ALL");
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const account = getAccount();
 
-  useEffect(() => {
-    api.listOrders().then((list) => {
-      setOrders(list);
-      setLoading(false);
-    });
-  }, []);
+  const load = useCallback(() => {
+    if (!isAuthed()) {
+      nav("/ctv/login", { replace: true });
+      return;
+    }
+    setLoading(true);
+    setError("");
+    api
+      .listOrders()
+      .then((list) => setOrders(list))
+      .catch((e) => setError(errorMessage(e)))
+      .finally(() => setLoading(false));
+  }, [nav]);
+
+  useEffect(load, [load]);
 
   const filtered = useMemo(() => {
     switch (filter) {
@@ -42,18 +60,21 @@ export default function HomeCtv() {
     }
   }, [orders, filter]);
 
-  const todayCount = orders.filter((o) => o.createdAt.startsWith(new Date().toISOString().slice(0, 10))).length;
+  const todayCount = orders.filter((o) => o.createdAt.startsWith(todayStr())).length;
   const revenue = orders.reduce((s, o) => s + (o.price ?? 0), 0);
+  const name = account?.fullName ?? account?.username ?? "CTV";
 
   return (
     <div className="flex min-h-full flex-col gap-4 px-5 pb-24 pt-4">
       <header className="flex items-center justify-between pt-1">
         <div>
-          <div className="text-sm text-muted">{vi.home.hi}, Minh 👋</div>
+          <div className="text-sm text-muted">
+            {vi.home.hi}, {name} 👋
+          </div>
           <div className="font-display text-lg font-bold">Xechung CTV</div>
         </div>
         <div className="grid h-11 w-11 place-items-center rounded-full bg-primary/10 font-display font-bold text-primary">
-          M
+          {name.slice(0, 1).toUpperCase()}
         </div>
       </header>
 
@@ -92,6 +113,14 @@ export default function HomeCtv() {
       <div className="flex flex-col gap-3">
         {loading ? (
           <p className="py-8 text-center text-sm text-muted">Đang tải…</p>
+        ) : error ? (
+          <div className="card grid gap-2 p-6 text-center">
+            <p className="text-sm font-semibold text-st-cancelled">{vi.home.error}</p>
+            <p className="text-xs text-muted">{error}</p>
+            <button className="btn-ghost mx-auto mt-1 px-5 text-sm" onClick={load}>
+              {vi.home.retry}
+            </button>
+          </div>
         ) : filtered.length === 0 ? (
           <div className="card grid h-32 place-items-center px-4 text-center text-sm text-muted">{vi.home.empty}</div>
         ) : (

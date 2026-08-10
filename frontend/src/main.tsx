@@ -8,6 +8,7 @@ import RegisterZh from "./zh/RegisterZh";
 import HomeZh from "./zh/HomeZh";
 import BookingFlow from "./zh/BookingFlow";
 import LoginCtv from "./vi/LoginCtv";
+import RegisterCtv from "./vi/RegisterCtv";
 import CtvLayout from "./vi/CtvLayout";
 import HomeCtv from "./vi/HomeCtv";
 import OrderDetailCtv from "./vi/OrderDetailCtv";
@@ -33,6 +34,7 @@ const router = createBrowserRouter([
     children: [
       { index: true, element: <Navigate to="login" replace /> },
       { path: "login", element: <LoginCtv /> },
+      { path: "register", element: <RegisterCtv /> },
       {
         path: "app",
         element: <CtvLayout />,
