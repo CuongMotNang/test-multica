@@ -202,7 +202,7 @@ export function computeQuote(
   kmRates: KmRate[],
 ): QuoteResult {
   const canAutoPrice = cfg.autoPricedVehicleTypes.includes(input.vehicleType);
-  const extraFee = input.extraFee && input.extraFee > 0 ? Math.round(input.extraFee) : 0;
+  const extra = roundVnd(input.extraFee && input.extraFee > 0 ? input.extraFee : 0, cfg.roundingUnit, cfg.roundingMode);
 
   if (!canAutoPrice) {
     return {
@@ -210,8 +210,8 @@ export function computeQuote(
       quoteStatus: "WAITING_QUOTE",
       priceTransport: 0,
       waitingFee: 0,
-      extraFee,
-      totalAmount: extraFee,
+      extraFee: extra,
+      totalAmount: extra,
       roundedTo: cfg.roundingUnit,
       roundingMode: cfg.roundingMode,
       breakdown: {
@@ -241,16 +241,20 @@ export function computeQuote(
   const wantRoundTrip = input.tripType === "ROUND_TRIP";
 
   if (wantRoundTrip && cfg.roundTripPricing === "PACKAGE") {
-    matchedRoute =
-      (input.waitHours
-        ? roundTripRoutes.find((r) => r.waitHours === input.waitHours)
-        : null) ??
-      roundTripRoutes.find((r) => r.waitHours == null) ??
-      null;
-    if (matchedRoute) {
+    // Khớp tuyến (from/to + đảo chiều) TRƯỚC, rồi mới lọc theo waitHours.
+    // Không khớp tuyến ⇒ rơi về KM/MANUAL — không chọn gói của tuyến khác.
+    const packageCandidates = input.waitHours
+      ? [
+          ...roundTripRoutes.filter((r) => r.waitHours === input.waitHours),
+          ...roundTripRoutes.filter((r) => r.waitHours == null),
+        ]
+      : roundTripRoutes;
+    const routeMatch = findRoutePrice(packageCandidates, input);
+    if (routeMatch) {
+      matchedRoute = routeMatch;
       source = "ROUTE";
-      transportRaw = matchedRoute.price; // giá gói đã gồm chờ
-      breakdown.route = { from: matchedRoute.fromLabel, to: matchedRoute.toLabel, package: true, waitHours: matchedRoute.waitHours };
+      transportRaw = routeMatch.price; // giá gói đã gồm chờ
+      breakdown.route = { from: routeMatch.fromLabel, to: routeMatch.toLabel, package: true, waitHours: routeMatch.waitHours };
     }
   }
 
@@ -295,21 +299,20 @@ export function computeQuote(
       quoteStatus: "WAITING_QUOTE",
       priceTransport: 0,
       waitingFee: 0,
-      extraFee,
-      totalAmount: extraFee,
+      extraFee: extra,
+      totalAmount: extra,
       roundedTo: cfg.roundingUnit,
       roundingMode: cfg.roundingMode,
       breakdown,
     };
   }
 
-  // 3) Làm tròn tổng theo cấu hình.
-  const rawTotal = transportRaw + waitingRaw + extraFee;
-  const total = roundVnd(rawTotal, cfg.roundingUnit, cfg.roundingMode);
+  // 3) Làm tròn từng thành phần nhất quán — tổng = tổng các thành phần (§9.5).
   const transport = roundVnd(transportRaw, cfg.roundingUnit, cfg.roundingMode);
   const waiting = roundVnd(waitingRaw, cfg.roundingUnit, cfg.roundingMode);
+  const total = transport + waiting + extra;
 
-  breakdown.raw = { transportRaw, waitingRaw, extraFee };
+  breakdown.raw = { transportRaw, waitingRaw, extraFee: input.extraFee ?? 0 };
   breakdown.rounding = { unit: cfg.roundingUnit, mode: cfg.roundingMode };
 
   return {
@@ -317,7 +320,7 @@ export function computeQuote(
     quoteStatus: "AUTO_PRICED",
     priceTransport: transport,
     waitingFee: waiting,
-    extraFee,
+    extraFee: extra,
     totalAmount: total,
     roundedTo: cfg.roundingUnit,
     roundingMode: cfg.roundingMode,

@@ -250,7 +250,12 @@ export async function manualPriceOrder(actor: { id: string; accountType: Account
   }
   const order = await prisma.order.findUnique({ where: { id: orderId } });
   if (!order) throw new AppError(404, "NOT_FOUND", "Không tìm thấy đơn");
+  if (isTerminal(order.status)) {
+    throw new AppError(409, "TERMINAL_STATE", "Không thể báo giá cho đơn đã hoàn thành/hủy");
+  }
 
+  const cfgRaw = await loadPriceConfig();
+  const roundedTo = parseConfig(cfgRaw).roundingUnit;
   const totalAmount = input.priceTransport + input.waitingFee + input.extraFee;
   const updated = await prisma.order.update({
     where: { id: orderId },
@@ -271,7 +276,7 @@ export async function manualPriceOrder(actor: { id: string; accountType: Account
               note: input.note ?? null,
               quotedBy: actor.id,
             } as Prisma.InputJsonValue,
-            roundedTo: 10000,
+            roundedTo,
           },
           update: {
             source: "MANUAL",
@@ -282,6 +287,7 @@ export async function manualPriceOrder(actor: { id: string; accountType: Account
               note: input.note ?? null,
               quotedBy: actor.id,
             } as Prisma.InputJsonValue,
+            roundedTo,
           },
         },
       },
