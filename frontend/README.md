@@ -5,7 +5,7 @@ Frontend cho nền tảng đặt xe Xechung (khách quốc tế việt chung). G
 | App | Route | Ngôn ngữ | Trạng thái API |
 | --- | --- | --- | --- |
 | App khách 中文 | `/zh` | 中文 | **Đã nối backend thật** (increment này) |
-| App CTV | `/ctv` | Tiếng Việt | Vẫn dùng mock (nối ở increment sau) |
+| App CTV | `/ctv` | Tiếng Việt | Nối backend thật (login/đơn/đặt hộ); Ví & hoa hồng = demo, chờ Finance API |
 
 Design system: design tokens (Tailwind) + `PhoneShell` (khung điện thoại) từ PR #1.
 
@@ -50,5 +50,5 @@ src/
   lib/            api.ts (fetch thật + facade), types.ts, mockImpl.ts (demo)
   components/     PhoneShell.tsx
   zh/             App khách 中文 (Login/Register/Home/BookingFlow 5 bước)
-  vi/             App CTV (đang chạy mock — nối backend ở increment sau)
+  vi/             App CTV (nối backend thật; Ví/hoa hồng demo — chờ Finance API)
 ```

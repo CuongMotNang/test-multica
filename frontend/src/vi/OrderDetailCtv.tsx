@@ -1,6 +1,6 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
-import { api, fmtVND, serviceLabel, statusPill, THUHO_TIMELINE, TIMELINE, type Order } from "./mockApi";
+import { api, errorMessage, fmtVND, serviceLabel, statusPill, THUHO_TIMELINE, TIMELINE, type Order } from "./mockApi";
 import { vi } from "./strings";
 
 export default function OrderDetailCtv() {
@@ -8,13 +8,20 @@ export default function OrderDetailCtv() {
   const nav = useNavigate();
   const [order, setOrder] = useState<Order | null>(null);
   const [notFound, setNotFound] = useState(false);
+  const [error, setError] = useState("");
 
-  useEffect(() => {
-    api.getOrder(id ?? "").then((o) => {
-      if (!o) setNotFound(true);
-      else setOrder(o);
-    });
+  const load = useCallback(() => {
+    setError("");
+    api
+      .getOrder(id ?? "")
+      .then((o) => {
+        if (!o) setNotFound(true);
+        else setOrder(o);
+      })
+      .catch((e) => setError(errorMessage(e)));
   }, [id]);
+
+  useEffect(load, [load]);
 
   if (notFound) {
     return (
@@ -23,6 +30,19 @@ export default function OrderDetailCtv() {
           <p className="text-sm text-muted">{vi.order.empty}</p>
           <button className="btn-ghost mt-4" onClick={() => nav("/ctv/app")}>
             {vi.order.back}
+          </button>
+        </div>
+      </div>
+    );
+  }
+  if (error) {
+    return (
+      <div className="grid h-full place-items-center px-6">
+        <div className="text-center">
+          <p className="text-sm font-semibold text-st-cancelled">{vi.home.error}</p>
+          <p className="mt-1 text-xs text-muted">{error}</p>
+          <button className="btn-ghost mt-4" onClick={load}>
+            {vi.home.retry}
           </button>
         </div>
       </div>
@@ -115,8 +135,8 @@ export default function OrderDetailCtv() {
       <div className="card flex items-center justify-between p-4">
         <div>
           <div className="text-xs text-muted">{vi.order.passenger}</div>
-          <div className="mt-0.5 font-semibold">{order.passenger.name}</div>
-          <div className="text-xs text-muted">{order.passenger.phone}</div>
+          <div className="mt-0.5 font-semibold">{order.passenger.name || "—"}</div>
+          <div className="text-xs text-muted">{order.passenger.phone || "—"}</div>
           <div className="mt-1.5 flex items-center gap-2">
             <span className="rounded-pill bg-line/70 px-2 py-0.5 text-xs font-semibold text-muted">
               {order.customerType === "INVOICE" ? vi.order.customerInvoice : vi.order.customerNormal}
@@ -128,9 +148,11 @@ export default function OrderDetailCtv() {
             )}
           </div>
         </div>
-        <a href={`tel:${order.passenger.phone.replace(/[^0-9+]/g, "")}`} className="btn-ghost px-4 py-2 text-sm">
-          📞 {vi.order.call}
-        </a>
+        {order.passenger.phone && (
+          <a href={`tel:${order.passenger.phone.replace(/[^0-9+]/g, "")}`} className="btn-ghost px-4 py-2 text-sm">
+            📞 {vi.order.call}
+          </a>
+        )}
       </div>
 
       {/* Tài xế */}
