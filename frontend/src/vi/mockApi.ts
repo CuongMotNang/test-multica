@@ -3,27 +3,12 @@
 // Ví/hoa hồng/rút tiền = DEMO (chờ backend Finance & ThuHo API merge — BackenDeveloper).
 // Enum/field khớp backend (prisma): OrderStatus, CustomerType, ThuHoStatus.
 
-import type {
-  CustomerType,
-  InvoiceInfo,
-  OrderPoint,
-  OrderStatus,
-  OrderView,
-  ServiceId,
-  ThuHoStatus,
-  TimeKind,
-  TripType,
-  TxnKind,
-  TxnStatus,
-  WalletTxn,
-} from "../lib/types";
-import { api, errorMessage, getAccount, isAuthed, clearAuth, saveAuth } from "../lib/api";
+import type { OrderStatus, OrderView, ServiceId, ThuHoStatus, WalletTxn } from "../lib/types";
 import { vi } from "./strings";
 
 export type {
   CustomerType,
   InvoiceInfo,
-  OrderPoint,
   OrderStatus,
   ServiceId,
   ThuHoStatus,
@@ -31,7 +16,7 @@ export type {
   TripType,
   TxnKind,
   TxnStatus,
-  WalletTxn,
+  VehicleType,
 } from "../lib/types";
 
 // Màn hình CTV đọc `Order` — giờ là view model dùng chung (đã map từ BackendOrder).
@@ -112,4 +97,4 @@ export async function getWallet(): Promise<Wallet> {
   return DEMO_WALLET;
 }
 
-export { api, errorMessage, getAccount, isAuthed, clearAuth, saveAuth };
+export { api, errorMessage, getAccount, isAuthed, clearAuth, saveAuth, VEHICLE_LABELS } from "../lib/api";
