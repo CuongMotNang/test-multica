@@ -1,44 +1,54 @@
-# Xechung司机 — Frontend
+# Xechung 司机 — Frontend
 
-Vite + React + TypeScript + Tailwind. Hai app di động trong repo:
+Frontend cho nền tảng đặt xe Xechung (khách quốc tế việt chung). Gồm 2 app trong 1 SPA:
 
-- **App khách 中文** (`/zh`) — đặt xe/bao xe/xe ghép/gửi hàng, luồng 5 bước (increment 1).
-- **App CTV tiếng Việt** (`/ctv`) — cộng tác viên: đặt đơn hộ, thu hộ, ví/hoa hồng (increment này).
+| App | Route | Ngôn ngữ | Trạng thái API |
+| --- | --- | --- | --- |
+| App khách 中文 | `/zh` | 中文 | **Đã nối backend thật** (increment này) |
+| App CTV | `/ctv` | Tiếng Việt | Vẫn dùng mock (nối ở increment sau) |
 
-Cả hai hiển thị trong khung điện thoại (`PhoneShell`) để review trên desktop.
+Design system: design tokens (Tailwind) + `PhoneShell` (khung điện thoại) từ PR #1.
 
-## Stack
-- Vite 5 + React 18 + TypeScript
-- Tailwind CSS 3 (design tokens as CSS variables → Tailwind theme)
-- react-router-dom
+## Chạy
 
-## Setup
 ```bash
-cd frontend
 npm install
-npm run dev        # http://localhost:5173  (proxy /api → http://localhost:4000)
+npm run dev        # http://localhost:5173 (proxy /api → http://localhost:4000)
 npm run build      # tsc --noEmit && vite build
 ```
 
-## Design tokens
-`src/index.css` `:root` — surfaces trắng, mực gần đen, primary indigo `#4f46e5`, accent gold `#f0b429`, và bộ **màu trạng thái đơn** (pending/accepted/assigned/on-the-way/arrived/in-progress/completed/cancelled). Fonts: Be Vietnam Pro (display), Manrope (body), Noto Sans SC (中文), JetBrains Mono. Tailwind ánh xạ token trong `tailwind.config.js`.
+## Nối FE↔BE (App khách 中文)
 
-## App khách 中文
-- `/zh/login` — 登录
-- `/zh` — 首页 (dịch vụ, 立即订车). Ghi rõ: KHÔNG có 代收款/佣金.
-- `/zh/booking` — **5 bước**: ① 服务与车型 → ② 地点与路线 (tối đa 3 điểm, bản đồ placeholder) → ③ 时间与行程 (单程/往返 1/2/4h, 0-15/0-30/预约) → ④ 乘车人 (航班号 khi là sân bay) → ⑤ 确认 (5/7座 auto giá; xe khác → 等待调度报价 `WAITING_QUOTE`).
+App 中文 gọi API backend thật qua service layer dùng chung:
 
-## App CTV tiếng Việt (increment này)
-Mã nằm trong `src/vi/`; dữ liệu demo qua service layer `src/vi/mockApi.ts` (khi backend sẵn sàng, thay thân hàm bằng `fetch("/api/...")`). Enum trạng thái đồng bộ backend: `OrderStatus` (PENDING/ACCEPTED/DRIVER_ASSIGNED/DRIVER_ON_THE_WAY/DRIVER_ARRIVED/IN_PROGRESS/COMPLETED/CANCELLED), `CustomerType` (NORMAL/INVOICE), `ThuHoStatus` (NOT_COLLECTED→…→CTV_PAID).
+- **`src/lib/api.ts`** — fetch client (Auth/JWT + session, báo giá, tạo đơn, list/detail đơn).
+  - Base URL: `VITE_API_BASE` (mặc định `/api` — Vite proxy → backend `localhost:4000`).
+  - Token lưu `localStorage` (`xechung_token`); 401 tự xoá session → về màn đăng nhập.
+  - Lỗi thống nhất qua `ApiError` / `errorMessage(e)`; màn hình có trạng thái loading + retry.
+- **`src/lib/types.ts`** — wire types + view models, đồng bộ enum với backend (`OrderStatus`, `VehicleType`, `CustomerType`…).
+- **`src/lib/mockImpl.ts`** — mock demo (cùng interface `ApiClient`), dùng khi `VITE_API_MODE=mock` (dev không có backend).
 
-- `/ctv/login` — Đăng nhập CTV.
-- `/ctv/app` — **Danh sách đơn** (bộ lọc theo trạng thái, thẻ đơn kèm giá + trạng thái thu hộ, FAB "Đặt đơn hộ"), thanh tab: Đơn · Đặt hộ · Ví · Cá nhân.
-- `/ctv/app/orders/:id` — **Chi tiết chuyến**: timeline trạng thái, lộ trình (1 chiều/2 chiều, chờ 1/2/4h, hẹn giờ, chuyến bay), hành khách/tài xế + gọi điện, loại khách + thông tin hóa đơn, giá cước, **thẻ thu hộ** (số tiền khai báo + chuỗi trạng thái thu hộ — thông tin, CTV không thu trên app).
-- `/ctv/app/new` — **Đặt đơn hộ** cho khách: dịch vụ, xe, tối đa 3 điểm, loại chuyến + thời gian chờ, **hẹn giờ chặn quá khứ/quá 7 ngày** (§23), hành khách (hiện ô mã chuyến bay khi tuyến sân bay), **loại khách Khách thường/Khách hóa đơn + form hóa đơn** (§5.3/§11), **ô tiền thu hộ khai báo** (§5.3).
-- `/ctv/app/wallet` — **Ví & hoa hồng**: số dư, hoa hồng chờ duyệt, lịch sử giao dịch (dữ liệu mẫu — hoa hồng do backend ghi nhận).
-- `/ctv/app/profile` — Cá nhân (menu, đăng xuất).
+```bash
+# Mặc định (real) — cần backend chạy:
+VITE_API_MODE=real npm run dev
+# Demo không cần backend:
+VITE_API_MODE=mock npm run dev
+```
 
-**Nghiệp vụ thu hộ (§10/§16.8):** CTV chỉ *khai báo* số tiền thu hộ lúc tạo đơn (`thuHoAmount`); tài xế thu tiền, admin đối soát/hoàn thành; client KHÔNG tự "thu" và KHÔNG tự set đơn COMPLETED; hoa hồng do backend quyết thời điểm ghi nhận.
+Cấu hình tham khảo: `.env.example`.
 
-## Not in this increment
-Bản đồ Google Places/Directions thật, gọi API backend thật (đăng nhập/đặt đơn/thu hộ), rút tiền ví, web admin/điều phối.
+### Luồng đã nối (App 中文)
+
+- **Đăng nhập / đăng ký**: `POST /api/auth/login`, `POST /api/auth/register` (accountType `CUSTOMER_ZH`) → lưu JWT + account, auto-login sau đăng ký.
+- **Đặt xe 5 bước**: bước xác nhận gọi `POST /api/pricing/quote` (xe 5/7 chỗ auto-price; còn lại hiện "需报价" = `WAITING_QUOTE`); nút xác nhận gọi `POST /api/orders` (destinations: điểm đón seq 0 + `isAirport`/`flightCode` cho sân bay; `scheduledAt` ISO / `pickupSoonMin`; `waitHours` chuyến 2 chiều).
+- **Trang chủ**: hiển thị tài khoản + danh sách đơn thật `GET /api/orders`.
+
+## Cấu trúc
+
+```
+src/
+  lib/            api.ts (fetch thật + facade), types.ts, mockImpl.ts (demo)
+  components/     PhoneShell.tsx
+  zh/             App khách 中文 (Login/Register/Home/BookingFlow 5 bước)
+  vi/             App CTV (đang chạy mock — nối backend ở increment sau)
+```

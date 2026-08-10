@@ -4,6 +4,7 @@ import { RouterProvider, createBrowserRouter, Navigate } from "react-router-dom"
 import "./index.css";
 import PhoneShell from "./components/PhoneShell";
 import LoginZh from "./zh/LoginZh";
+import RegisterZh from "./zh/RegisterZh";
 import HomeZh from "./zh/HomeZh";
 import BookingFlow from "./zh/BookingFlow";
 import LoginCtv from "./vi/LoginCtv";
@@ -22,6 +23,7 @@ const router = createBrowserRouter([
     children: [
       { index: true, element: <HomeZh /> },
       { path: "login", element: <LoginZh /> },
+      { path: "register", element: <RegisterZh /> },
       { path: "booking", element: <BookingFlow /> },
     ],
   },

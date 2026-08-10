@@ -1,5 +1,6 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
+import { api, errorMessage, isAuthed, type QuoteView } from "../lib/api";
 import { zh } from "./strings";
 
 type ServiceId = "DAT_XE" | "BAO_XE" | "XE_GHEP" | "GUI_HANG";
@@ -40,22 +41,100 @@ const initial: BookingState = {
 // 5 座/7 座 tự tính giá; còn lại chuyển điều phối báo giá (WAITING_QUOTE).
 const AUTO_PRICE: VehicleId[] = ["CHO5", "CHO7"];
 
+/** datetime-local bounds: bây giờ → tối đa 7 ngày (đồng bộ backend advance_booking_days). */
+function toLocalInput(d: Date): string {
+  const p = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`;
+}
+
 export default function BookingFlow() {
   const nav = useNavigate();
   const [step, setStep] = useState(0);
   const [s, setS] = useState<BookingState>(initial);
   const set = <K extends keyof BookingState>(k: K, v: BookingState[K]) => setS((p) => ({ ...p, [k]: v }));
 
+  // Báo giá + submit
+  const [quote, setQuote] = useState<QuoteView | null>(null);
+  const [quoteState, setQuoteState] = useState<"idle" | "loading" | "done" | "error">("idle");
+  const [submitting, setSubmitting] = useState(false);
+  const [submitError, setSubmitError] = useState("");
+  const [createdCode, setCreatedCode] = useState("");
+
+  useEffect(() => {
+    if (!isAuthed()) nav("/zh/login", { replace: true });
+  }, [nav]);
+
+  // Lấy báo giá từ backend khi vào bước xác nhận (hoặc thay đổi tuyến/xe).
+  const last = zh.booking.steps.length - 1;
+  useEffect(() => {
+    if (step !== last) return;
+    let cancelled = false;
+    setQuoteState("loading");
+    api
+      .quote({
+        service: s.service,
+        tripType: s.tripType,
+        vehicleType: s.vehicle,
+        waitHours: s.tripType === "ROUND_TRIP" ? s.waitHours : null,
+        fromLabel: s.pickup.trim(),
+        toLabel: s.stops.filter(Boolean).slice(-1)[0]?.trim() ?? null,
+      })
+      .then((q) => {
+        if (cancelled) return;
+        setQuote(q);
+        setQuoteState("done");
+      })
+      .catch(() => {
+        if (cancelled) return;
+        setQuote(null);
+        setQuoteState("error");
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [step, last, s.service, s.tripType, s.vehicle, s.waitHours, s.pickup, s.stops]);
+
+  const submitOrder = async () => {
+    setSubmitting(true);
+    setSubmitError("");
+    try {
+      const order = await api.createOrder({
+        service: s.service,
+        tripType: s.tripType,
+        vehicleType: s.vehicle,
+        customerType: "NORMAL",
+        scheduledAt: s.timeKind === "SCHEDULE" && s.scheduleAt ? new Date(s.scheduleAt).toISOString() : null,
+        pickupSoonMin: s.timeKind === "NOW15" ? 15 : s.timeKind === "NOW30" ? 30 : null,
+        waitHours: s.tripType === "ROUND_TRIP" ? s.waitHours : null,
+        destinations: [s.pickup.trim(), ...s.stops.map((d) => d.trim()).filter(Boolean)].map((addr) => ({
+          address: addr,
+          isAirport: /机场|noi bai|nội bài|airport|han/i.test(addr),
+        })),
+        passengerName: s.passengerName.trim(),
+        passengerPhone: s.passengerPhone.trim(),
+        flightCode: s.flightCode.trim() || null,
+        note: s.note.trim() || null,
+      });
+      setCreatedCode(order.code);
+      setTimeout(() => nav("/zh", { replace: true }), 1200);
+    } catch (e) {
+      setSubmitError(errorMessage(e));
+      setSubmitting(false);
+    }
+  };
+
   const isAirport = /机场|noi bai|nội bài|airport/i.test(s.pickup + s.stops.join(" "));
-  const autoPriced = AUTO_PRICE.includes(s.vehicle);
+  const bounds = useMemo(() => {
+    const now = new Date();
+    const max = new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000);
+    return { min: toLocalInput(now), max: toLocalInput(max) };
+  }, []);
 
   const canNext = useMemo(() => {
     if (step === 1) return s.pickup.trim().length > 0 && s.stops.some((d) => d.trim().length > 0);
     if (step === 3) return s.passengerName.trim().length > 0 && s.passengerPhone.trim().length >= 8;
     return true;
   }, [step, s]);
-
-  const last = zh.booking.steps.length - 1;
 
   return (
     <div className="flex h-full flex-col">
@@ -81,9 +160,9 @@ export default function BookingFlow() {
       <div className="flex-1 overflow-y-auto px-5 py-5">
         {step === 0 && <StepService s={s} set={set} />}
         {step === 1 && <StepRoute s={s} set={set} />}
-        {step === 2 && <StepTime s={s} set={set} />}
+        {step === 2 && <StepTime s={s} set={set} bounds={bounds} />}
         {step === 3 && <StepPassenger s={s} set={set} isAirport={isAirport} />}
-        {step === 4 && <StepConfirm s={s} autoPriced={autoPriced} />}
+        {step === 4 && <StepConfirm s={s} quote={quote} quoteState={quoteState} createdCode={createdCode} submitError={submitError} />}
       </div>
 
       <footer className="flex gap-3 border-t border-line px-5 py-4">
@@ -97,8 +176,8 @@ export default function BookingFlow() {
             {zh.booking.next}
           </button>
         ) : (
-          <button className="btn-primary flex-1" onClick={() => nav("/zh")}>
-            {zh.booking.confirm}
+          <button className="btn-primary flex-1" disabled={submitting || createdCode !== ""} onClick={submitOrder}>
+            {createdCode !== "" ? `${zh.booking.submitted} ${createdCode}` : submitting ? zh.booking.submitting : zh.booking.confirm}
           </button>
         )}
       </footer>
@@ -185,7 +264,7 @@ function StepRoute({ s, set }: StepProps) {
   );
 }
 
-function StepTime({ s, set }: StepProps) {
+function StepTime({ s, set, bounds }: StepProps & { bounds: { min: string; max: string } }) {
   const kinds: { id: TimeKind; label: string }[] = [
     { id: "NOW15", label: zh.booking.now15 },
     { id: "NOW30", label: zh.booking.now30 },
@@ -242,6 +321,8 @@ function StepTime({ s, set }: StepProps) {
               className="field"
               type="datetime-local"
               value={s.scheduleAt}
+              min={bounds.min}
+              max={bounds.max}
               onChange={(e) => set("scheduleAt", e.target.value)}
             />
           )}
@@ -276,7 +357,19 @@ function StepPassenger({ s, set, isAirport }: StepProps & { isAirport: boolean }
   );
 }
 
-function StepConfirm({ s, autoPriced }: { s: BookingState; autoPriced: boolean }) {
+function StepConfirm({
+  s,
+  quote,
+  quoteState,
+  createdCode,
+  submitError,
+}: {
+  s: BookingState;
+  quote: QuoteView | null;
+  quoteState: "idle" | "loading" | "done" | "error";
+  createdCode: string;
+  submitError: string;
+}) {
   const vehicleLabel = zh.vehicles.find((v) => v.id === s.vehicle)?.label ?? s.vehicle;
   const rows: [string, string][] = [
     [zh.booking.service, zh.home.services[s.service]],
@@ -300,16 +393,33 @@ function StepConfirm({ s, autoPriced }: { s: BookingState; autoPriced: boolean }
 
       <div className="card p-4">
         <div className="mb-1 text-sm text-muted">{zh.booking.priceTitle}</div>
-        {autoPriced ? (
-          <div className="font-display text-2xl font-bold">
-            420.000 <span className="text-base font-semibold text-muted">₫</span>
+        {quoteState === "loading" ? (
+          <div className="text-sm text-muted">…</div>
+        ) : quoteState === "error" ? (
+          <div className="inline-flex items-center rounded-pill bg-st-cancelled/10 px-3 py-1 text-sm font-semibold text-st-cancelled">
+            {zh.booking.quoteError}
           </div>
-        ) : (
+        ) : quote?.quoteStatus === "WAITING_QUOTE" ? (
           <div className="inline-flex items-center gap-2 rounded-pill bg-st-onway/10 px-3 py-1 text-sm font-semibold text-st-onway">
             {zh.booking.waitingQuote}
           </div>
+        ) : (
+          <div className="font-display text-2xl font-bold">
+            {(quote?.totalAmount ?? 0).toLocaleString("vi-VN")} <span className="text-base font-semibold text-muted">₫</span>
+          </div>
         )}
       </div>
+
+      {submitError && (
+        <p className="rounded-xl bg-st-cancelled/10 px-3 py-2 text-xs font-medium text-st-cancelled">
+          {zh.booking.submitError}: {submitError}
+        </p>
+      )}
+      {createdCode !== "" && (
+        <p className="rounded-xl bg-st-completed/10 px-3 py-2 text-xs font-semibold text-st-completed">
+          {zh.booking.submitted} {createdCode}
+        </p>
+      )}
     </div>
   );
 }
